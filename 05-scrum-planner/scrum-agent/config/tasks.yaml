@@ -1,0 +1,132 @@
+project_definition:
+  description: >
+    Analyze user requirements and create a comprehensive project definition.
+
+    User Input: {user_input}
+
+    Create a clear project definition including:
+    - Project overview and goals
+    - Key features and functionality
+    - Acceptance criteria
+    - Technical considerations
+    - Any assumptions made
+  expected_output: >
+    A comprehensive project definition document with clear goals, features, and acceptance criteria.
+  agent: product_owner
+
+create_tasks:
+  description: >
+    Break down the project definition into main tasks and create them in the system.
+
+    Steps:
+    1. Review the project definition
+    2. Identify all major tasks needed
+    3. Create ALL tasks in ONE batch using Create Tasks tool
+    4. Verify with Get Tasks tool
+
+    Use Create Tasks with JSON array:
+    {"tasks_json": "[{\"description\": \"Task 1\"}, {\"description\": \"Task 2\"}]"}
+
+    Response shows: "success", "created_count", "failed_count"
+    If failed_count > 0, check "failed" array for errors.
+  expected_output: >
+    All tasks created successfully. Response shows "success": true and "created_count" > 0.
+  agent: task_creator
+  context:
+    - project_definition
+
+analyze_complexity:
+  description: >
+    Assign complexity scores to all tasks using Fibonacci story points.
+
+    Steps:
+    1. Get Tasks - fetch all tasks
+    2. Filter tasks where complexity is null
+    3. Assign complexity to each task (1, 2, 3, 5, or 8 points)
+    4. Update ALL in ONE batch using Update Tasks Complexity
+
+    Complexity scale:
+    - 1: Trivial (add field, update text)
+    - 2: Simple (basic CRUD)
+    - 3: Moderate (feature with logic)
+    - 5: Complex (integration, complex state)
+    - 8: Very complex (new architecture, multiple integrations)
+
+    Use Update Tasks Complexity with full task IDs:
+    {"updates_json": "[{\"task_id\": \"<full-uuid>\", \"complexity\": 3}]"}
+
+    IMPORTANT: Use the complete task["id"] from Get Tasks response.
+
+    Success check: "success": true and "failed_count": 0
+  expected_output: >
+    All tasks have complexity assigned. Response shows "success": true and "failed_count": 0.
+  agent: task_analyzer
+  context:
+    - create_tasks
+
+split_complex_tasks:
+  description: >
+    Split tasks with complexity > 3 into smaller subtasks.
+
+    Steps:
+    1. Get Tasks - fetch all tasks
+    2. Filter tasks where complexity > 3 (i.e., 5 or 8 points)
+    3. If NO tasks with complexity > 3: Report "All tasks appropriately sized" and STOP
+    4. If YES, for each complex task:
+       - Break into 2-4 subtasks
+       - Each subtask should be 1-3 points
+       - Create subtasks in ONE batch
+       - Assign complexity to subtasks in ONE batch
+
+    Use Create Subtasks with full parent task IDs:
+    {"subtasks_json": "[{\"description\": \"Subtask 1\", \"parent_id\": \"<full-parent-uuid>\"}]"}
+
+    Then Update Tasks Complexity for the new subtasks:
+    {"updates_json": "[{\"task_id\": \"<full-subtask-uuid>\", \"complexity\": 2}]"}
+
+    IMPORTANT: Use complete task["id"] values from responses.
+  expected_output: >
+    All complex tasks split into subtasks with complexity assigned, or confirmation that no splitting needed.
+  agent: task_splitter
+  context:
+    - analyze_complexity
+
+plan_sprint:
+  description: >
+    Plan the sprint by selecting tasks and assigning to developers.
+
+    Rules:
+    - ONLY select tasks with complexity 1, 2, or 3 (skip 5 and 8 point parent tasks)
+    - ONLY select tasks with status "backlog"
+    - ONLY select tasks where complexity is NOT null
+
+    Steps:
+    1. Get Users - fetch available developers with their specialties and experience
+    2. Get Tasks - fetch all tasks
+    3. Filter tasks: status="backlog" AND complexity in [1,2,3] AND complexity != null
+    4. Match tasks to developers based on:
+       - Developer specialty (frontend, backend, fullstack, devops)
+       - Task complexity vs developer experience (junior devs get 1-2pt tasks)
+       - Balanced workload
+    5. Update Tasks Status to "sprint" in ONE batch
+    6. Assign Tasks to Users in ONE batch
+    7. Update 1 task per developer to "in progress" in ONE batch
+
+    CRITICAL:
+    - Use complete task["id"] from Get Tasks response (full UUID)
+    - Use user["id"] from Get Users response
+
+    Example Update Tasks Status:
+    {"updates_json": "[{\"task_id\": \"<full-uuid>\", \"status\": \"sprint\"}]"}
+
+    Example Assign Tasks to Users:
+    {"assignments_json": "[{\"task_id\": \"<full-uuid>\", \"user_id\": \"<user-id>\"}]"}
+
+    Success check: "success": true and "failed_count": 0
+    If failed_count > 0, check "failed" array for error messages (likely wrong ID format).
+  expected_output: >
+    Sprint planned with tasks moved to "sprint" status and assigned to developers.
+    Response shows "success": true and "failed_count": 0.
+  agent: scrum_manager
+  context:
+    - split_complex_tasks

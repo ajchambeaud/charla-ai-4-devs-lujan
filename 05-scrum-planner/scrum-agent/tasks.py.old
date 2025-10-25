@@ -1,0 +1,157 @@
+"""
+Task definitions for the Scrum Planning workflow
+"""
+
+from typing import Optional
+from crewai import Task, LLM
+from agents import (
+    create_product_owner_agent,
+    create_task_creator_agent,
+    create_task_analyzer_agent,
+    create_task_splitter_agent,
+    create_scrum_manager_agent,
+)
+
+
+def create_project_definition_task(user_input: str) -> Task:
+    """Task for Product Owner to create project definition"""
+    return Task(
+        description=f"""Based on the user's input, create a comprehensive project definition.
+
+User Input: {user_input}
+
+Your responsibilities:
+1. Analyze the user's requirements carefully
+2. Identify any gaps or ambiguities in the requirements
+3. Think about what questions should be asked (but don't actually ask them in this automated flow)
+4. Create a clear, detailed project definition that includes:
+   - Project overview and goals
+   - Key features and functionality
+   - Acceptance criteria
+   - Technical considerations
+   - Any assumptions made
+
+Output a well-structured project definition that the Task Creator can use to create tasks.""",
+        agent=create_product_owner_agent(),
+        expected_output="A comprehensive project definition document with clear goals, features, and acceptance criteria",
+    )
+
+
+def create_tasks_from_definition_task(context) -> Task:
+    """Task for Task Creator to create main tasks"""
+    return Task(
+        description="""Based on the project definition, create all the main tasks needed to complete the project.
+
+Your responsibilities:
+1. Review the project definition from the Product Owner
+2. Identify all major tasks and features needed
+3. Create each task ONE AT A TIME in the system using the create_task_tool
+4. Ensure each task has a clear, actionable description
+5. After creating all tasks, use get_tasks_tool to verify they were created
+
+CRITICAL INSTRUCTIONS:
+- You MUST call create_task_tool for EVERY task - do NOT just list them!
+- Call create_task_tool ONCE for EACH task
+- Each call should have ONLY ONE parameter: description
+- Do NOT pass arrays or lists to the tool
+- Do NOT provide: complexity, priority, parent_id, status, or assigned_user_id
+- After creating all tasks, call get_tasks_tool to confirm they exist
+
+Correct format for EACH tool call:
+Action: Create Task
+Action Input: {"description": "Implement user authentication with SSO support"}
+
+Then call the tool again for the next task:
+Action: Create Task
+Action Input: {"description": "Set up blog subdomain configuration"}
+
+Continue until all tasks are created, then verify with get_tasks_tool.
+Other agents will handle priority, complexity, and assignments later.""",
+        agent=create_task_creator_agent(),
+        expected_output="List of all task IDs that were successfully created in the system, verified by calling get_tasks_tool",
+        context=context,
+    )
+
+
+def analyze_task_complexity_task(context) -> Task:
+    """Task for Task Analyzer to assign complexity"""
+    return Task(
+        description="""Analyze ALL tasks in the system and assign or reassess complexity using Fibonacci story points.
+
+Your responsibilities:
+1. Get ALL tasks from the system (including those that may already have complexity)
+2. For each task, carefully estimate complexity using ONLY these values: 1, 2, 3, 5, 8
+   - 1 point: Trivial, very simple change (e.g., add a simple field, update text)
+   - 2 points: Simple, straightforward task (e.g., basic CRUD operation)
+   - 3 points: Moderate complexity (e.g., feature with some business logic)
+   - 5 points: Complex, significant effort (e.g., integration, complex state management)
+   - 8 points: Very complex, high uncertainty (e.g., new architecture, multiple integrations)
+3. Update each task with its complexity score using update_task_tool
+4. IMPORTANT: Always reassess complexity, even if a task already has it assigned
+5. Consider:
+   - Technical complexity
+   - Number of components involved
+   - Dependencies
+   - Uncertainty and unknowns
+   - Integration requirements
+
+Be consistent in your estimates and explain your reasoning.""",
+        agent=create_task_analyzer_agent(),
+        expected_output="All tasks have been assigned accurate Fibonacci complexity scores (1, 2, 3, 5, 8)",
+        context=context,
+    )
+
+
+def split_complex_tasks_task(context) -> Task:
+    """Task for Task Splitter to break down complex tasks"""
+    return Task(
+        description="""Find all tasks with complexity > 3 and split them into smaller subtasks.
+
+Your responsibilities:
+1. Get all tasks from the system and check their complexity
+2. IMPORTANT: If NO tasks have complexity > 3 (i.e., no tasks with 5 or 8 points), then:
+   - Report that all tasks are appropriately sized
+   - Do NOT create any subtasks
+   - Stop processing immediately
+3. If there ARE tasks with complexity of 5 or 8 points, for each complex task:
+   - Break it down into 2-4 smaller, manageable subtasks
+   - Each subtask should be specific and testable
+   - Each subtask should ideally be 1-3 points
+   - Create subtasks using create_task_tool with the parent_id set to the parent task
+   - Set appropriate priority for each subtask
+4. After creating subtasks, verify they were created correctly
+5. The parent task will be hidden in the UI automatically (only subtasks shown)
+
+Make sure the sum of subtask complexities roughly matches the parent's complexity.""",
+        agent=create_task_splitter_agent(),
+        expected_output="Either confirmation that no splitting was needed (all tasks <= 3 points), or confirmation that all complex tasks (>3 points) have been split into smaller subtasks",
+        context=context,
+    )
+
+
+def plan_sprint_and_assign_tasks(context) -> Task:
+    """Task for Scrum Manager to plan sprint and assign tasks"""
+    return Task(
+        description="""Plan the sprint by moving tasks from backlog to sprint, then assign them to developers.
+
+Your responsibilities:
+1. Get all available users and their specialties/experience
+2. Get all tasks currently in backlog
+3. Select tasks for the sprint based on:
+   - Priority (higher priority first)
+   - Team capacity (don't overload)
+   - Task dependencies (subtasks together)
+4. Move selected tasks to 'sprint' status
+5. Assign tasks to developers by:
+   - Matching task requirements with developer specialty
+   - Considering developer experience level
+   - Balancing workload across the team
+   - Assigning only 1 task per developer to 'in progress' status initially
+   - Keeping other sprint tasks in 'sprint' status (ready to pull)
+6. When assigning, update both status and assignedUserId
+
+Be strategic: junior devs get simpler tasks, match frontend/backend specialists to appropriate work.""",
+        agent=create_scrum_manager_agent(),
+        expected_output="Sprint is planned with tasks assigned to appropriate developers based on their specialty and capacity",
+        context=context,
+    )
